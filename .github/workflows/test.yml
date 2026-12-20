@@ -18,7 +18,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - run: bash -n src/heartbeat.sh
+      - run: for file in src/*.sh scripts/*.sh; do bash -n "$file"; done
       - run: systemd-analyze verify systemd/device-heartbeat.service systemd/device-heartbeat.timer
       - run: npm test
       - run: npx wrangler deploy --dry-run
+
+  windows-client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Test Windows service probes, request validation and retries
+        shell: powershell
+        run: .\tests\windows-client.ps1

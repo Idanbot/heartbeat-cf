@@ -169,6 +169,6 @@ npx wrangler d1 migrations apply device-heartbeat-monitor --local
 npm run dev
 ```
 
-Tests use Node's test runner and real SQLite with a small D1 API adapter. They exercise the production SQL, the 30-minute boundary, write throttling and scheduling jitter, delivery failures/backoff, concurrent claims, interrupted attempts, recovery races, authenticated pagination, schema checks, input limits, and the shell client's probes/encoding. Client tests require `bash` and `jq` and replace network/systemd commands with local fixtures. GitHub Actions runs these checks and a Wrangler bundle dry run on pushes and pull requests.
+Tests use Node's test runner and real SQLite with a small D1 API adapter. They exercise the production SQL, the 30-minute boundary, write throttling and scheduling jitter, delivery failures/backoff, concurrent claims, interrupted attempts, recovery races, authenticated pagination, schema checks, input limits, and the shell client's probes/encoding. Client tests require `bash` and `jq` and replace network/systemd commands with local fixtures. GitHub Actions runs these checks, a Wrangler bundle dry run, and `tests/windows-client.ps1` on a Windows runner on pushes and pull requests. The Windows tests mock service queries, HTTP and retry delays.
 
 Do not commit `.env`, `.dev.vars`, `.wrangler`, credentials, or local SQLite state. Only example configuration files belong in Git.
