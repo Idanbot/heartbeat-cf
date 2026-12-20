@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { parseEnv, promisify } from 'node:util';
 import { fleet, loadSettings } from './fleet.mjs';
 import { checkClient } from './check-client.mjs';
-import { smokeTest } from './smoke.mjs';
+import { smokeTest, checkPublicFeed } from './smoke.mjs';
 
 const run = promisify(execFile);
 const settings = loadSettings();
@@ -75,6 +75,11 @@ await section('Live inventory', async () => {
     check('Device ' + device.id, row?.name === device.name,
       row ? (row.heartbeat ? 'healthy' : 'down') + '  ' + row.last_timestamp : 'missing');
   }
+});
+await section('Portfolio endpoints', async () => {
+  const expected = vars.PUBLIC_STATUS_ENABLED === 'true' ? vars.PUBLIC_DEVICE_IDS.split(',').filter(Boolean) : null;
+  await checkPublicFeed(settings.CF_WORKER_URL, expected);
+  check('Portfolio endpoints, fields and CORS', true);
 });
 
 await section('Cloudflare deployment', async () => {

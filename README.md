@@ -91,11 +91,11 @@ export STATUS_TOKEN
 npm run smoke
 ```
 
-The smoke test checks denied anonymous status access, authenticated D1/schema health, and a bounded status read. It sends no heartbeats or Telegram messages and creates no device records.
+The smoke test checks denied anonymous access to all private reads, authenticated D1/schema health, and a bounded status read. It sends no heartbeats or Telegram messages and creates no device records.
 
 ### Checking a deployment
 
-Run `npm run deployment:status` in a clean checkout with Wrangler signed in. It compares Git with the default branch on origin, checks Worker authentication, revision, configuration and live inventory, then checks the active Cloudflare version, D1 migrations and cron schedules. Set `CLOUDFLARE_ACCOUNT_ID` if your login has multiple accounts. It checks each configured client via read-only SSH for script hashes, installed Linux unit files where managed, timer or task health, and non-secret probe settings. The systemd hosts require non-interactive sudo to read their root-owned configuration. No credentials are printed.
+Run `npm run deployment:status` in a clean checkout with Wrangler signed in. It compares Git with the default branch on origin, checks Worker authentication, revision, configuration, live inventory and both public feed routes (including fields and CORS), then checks the active Cloudflare version, D1 migrations and cron schedules. Set `CLOUDFLARE_ACCOUNT_ID` if your login has multiple accounts. It checks each configured client via read-only SSH for script hashes, installed Linux unit files where managed, timer or task health, and non-secret probe settings. The systemd hosts require non-interactive sudo to read their root-owned configuration. No credentials are printed.
 
 Use `npm run deployment:status -- --worker-only` to skip SSH. Both modes exit nonzero on mismatches or unavailable checks. Device health is reported separately from deployment drift, so an expected offline device does not fail a Worker-only check. Scope checks compare IDs, without attempting a heartbeat or comparing secret material.
 

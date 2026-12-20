@@ -26,11 +26,11 @@ function linuxCheck(existing) {
   // Emit only non-secret configuration keys. Do not source a remote environment file.
   return [
     'set -eu',
-    'hash() { printf "%s=" "$1"; sha256sum "$2" | cut -d " " -f1; }',
-    'hash script ' + script,
+    'emit_file_sha256() { printf "%s=" "$1"; sha256sum "$2" | cut -d " " -f1; }',
+    'emit_file_sha256 script ' + script,
     ...(existing ? [] : [
-      'hash service /etc/systemd/system/device-heartbeat.service',
-      'hash timer /etc/systemd/system/device-heartbeat.timer',
+      'emit_file_sha256 service /etc/systemd/system/device-heartbeat.service',
+      'emit_file_sha256 timer /etc/systemd/system/device-heartbeat.timer',
     ]),
     'unit=' + unit,
     'if systemctl is-active --quiet "$unit.timer"; then echo active=yes; fi',

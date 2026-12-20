@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import worker from "../src/index.js";
-import { smokeTest } from "../scripts/smoke.mjs";
+import { smokeTest, checkPublicFeed } from "../scripts/smoke.mjs";
 import { createDatabase } from "./helpers/d1.js";
 
 const START = Date.parse("2026-10-28T12:00:00.000Z");
@@ -672,4 +672,26 @@ test("release metadata requires read auth and never includes credentials", async
     public_ids: ["pc1", "pi4"], scoped_ids: ["pi4"], legacy_ids: ["pc1"],
   });
   assert.equal(h.database.queries.length, 0);
+});
+
+test("deployment checks both portfolio routes and catches leaked fields or lost CORS", async (t) => {
+  const h = harness(t);
+  const base = "https://monitor.example";
+  const request = (url, init) => h.request(String(url), init);
+  await checkPublicFeed(base, null, request);
+  h.env.PUBLIC_STATUS_ENABLED = "true";
+  h.env.PUBLIC_DEVICE_IDS = "pi4";
+  await h.beat();
+  await checkPublicFeed(base, ["pi4"], request);
+  await assert.rejects(checkPublicFeed(base, ["pc1"], request));
+  for (const path of ["/", "/public/status"]) {
+    await assert.rejects(checkPublicFeed(base, ["pi4"], async (url, init) =>
+      url.pathname === path ? Response.json([h.row()], { headers: { "access-control-allow-origin": "*" } })
+        : request(url, init)));
+    await assert.rejects(checkPublicFeed(base, ["pi4"], async (url, init) => {
+      const r = await request(url, init);
+      if (url.pathname === path) r.headers.delete("access-control-allow-origin");
+      return r;
+    }));
+  }
 });
