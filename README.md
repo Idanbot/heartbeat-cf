@@ -43,7 +43,7 @@ Status reads default to 100 devices and accept `?limit=1..100&after=<last-id>`. 
 
 `HEARTBEAT_TIMEOUT_SECONDS` defaults to `1800`. Repeated unhealthy reports preserve the last healthy timestamp and the first unavailable timestamp. A device first registered as unhealthy also gets a full 30-minute grace period. A healthy heartbeat resets the outage and its alert/retry state.
 
-`HEARTBEAT_WRITE_INTERVAL_SECONDS` defaults to `300`. Unchanged reports are persisted at most once per five minutes; state and name changes persist immediately. The response includes `persisted: false` when the report was accepted without updating stored timestamps. Run clients every five minutes so almost every scheduled report is persisted. If sending more frequently, timeout calculations use the last **persisted** healthy timestamp, which can lag received reports by up to the write interval.
+`HEARTBEAT_WRITE_INTERVAL_SECONDS` defaults to `240`. This leaves a minute of scheduling tolerance for five-minute clients. Unchanged reports are persisted at most once every four minutes. State and name changes persist immediately. The response includes `persisted: false` when the report was accepted without updating stored timestamps. Run clients every five minutes so almost every scheduled report is persisted. If sending more frequently, timeout calculations use the last **persisted** healthy timestamp, which can lag received reports by up to the write interval.
 
 The five-minute cron checks overdue, unalerted devices using a partial expression index. For a small fleet, first delivery is normally 30-35 minutes after the last stored healthy heartbeat, subject to scheduler/network delays. Each invocation processes at most ten eligible devices to bound Worker subrequests; larger simultaneous outages take additional batches.
 
@@ -161,6 +161,6 @@ npx wrangler d1 migrations apply device-heartbeat-monitor --local
 npm run dev
 ```
 
-Tests use Node's test runner and real SQLite with a small D1 API adapter. They exercise the production SQL, the 30-minute boundary, five-minute persistence, delivery failures/backoff, concurrent claims, interrupted attempts, recovery races, authenticated pagination, schema checks, input limits, and the shell client's probes/encoding. Client tests require `bash` and `jq` and replace network/systemd commands with local fixtures. GitHub Actions runs these checks and a Wrangler bundle dry run on pushes and pull requests.
+Tests use Node's test runner and real SQLite with a small D1 API adapter. They exercise the production SQL, the 30-minute boundary, write throttling and scheduling jitter, delivery failures/backoff, concurrent claims, interrupted attempts, recovery races, authenticated pagination, schema checks, input limits, and the shell client's probes/encoding. Client tests require `bash` and `jq` and replace network/systemd commands with local fixtures. GitHub Actions runs these checks and a Wrangler bundle dry run on pushes and pull requests.
 
 Do not commit `.env`, `.dev.vars`, `.wrangler`, credentials, or local SQLite state. Only example configuration files belong in Git.

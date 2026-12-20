@@ -42,7 +42,7 @@ function harness(t) {
     TELEGRAM_BOT_TOKEN: "telegram-test-token",
     TELEGRAM_CHAT_ID: "123",
     HEARTBEAT_TIMEOUT_SECONDS: "1800",
-    HEARTBEAT_WRITE_INTERVAL_SECONDS: "300",
+    HEARTBEAT_WRITE_INTERVAL_SECONDS: "240",
   };
   const pending = [];
   const ctx = { waitUntil(promise) { pending.push(promise); } };
@@ -75,10 +75,10 @@ function harness(t) {
   };
 }
 
-test("healthy reports persist at five minutes, while state changes persist immediately", async (t) => {
+test("healthy reports persist at four minutes, while state changes persist immediately", async (t) => {
   const h = harness(t);
   assert.equal((await h.beat()).persisted, true);
-  for (let minute = 1; minute < 5; minute++) {
+  for (let minute = 1; minute < 4; minute++) {
     h.tick(MINUTE);
     assert.equal((await h.beat()).persisted, false);
   }
@@ -92,6 +92,24 @@ test("healthy reports persist at five minutes, while state changes persist immed
   assert.equal((await h.beat(1)).persisted, true);
   assert.equal(h.row().unavailable_since_timestamp, null);
   await h.flush();
+});
+
+test("slightly early five-minute reports refresh the timeout and preserve omitted names", async (t) => {
+  const h = harness(t);
+  delete h.env.HEARTBEAT_WRITE_INTERVAL_SECONDS;
+  await h.beat(1, "pi4", "Raspberry Pi");
+  h.tick(5 * MINUTE - 1);
+  const accepted = await h.request("/heartbeat?id=pi4&heartbeat=1", {
+    headers: { "x-heartbeat-token": h.env.HEARTBEAT_TOKEN },
+  });
+  assert.equal((await accepted.json()).persisted, true);
+  assert.equal(h.row().name, "Raspberry Pi");
+  h.tick(30 * MINUTE);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 0);
+  h.tick(1);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 1);
 });
 
 test("no alert before or exactly at 30 minutes; one alert strictly after it", async (t) => {

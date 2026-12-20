@@ -1,5 +1,5 @@
 const DEFAULT_TIMEOUT_SECONDS = 1800;
-const DEFAULT_WRITE_INTERVAL_SECONDS = 300;
+const DEFAULT_WRITE_INTERVAL_SECONDS = 240;
 const ALERT_CLAIM_SECONDS = 120;
 const ALERT_BATCH_SIZE = 10;
 const MAX_BODY_BYTES = 4096;
@@ -127,7 +127,7 @@ async function handleHeartbeat(request, env, ctx, url) {
          CASE WHEN ?3 = 1 THEN ?4 ELSE NULL END,
          CASE WHEN ?3 = 0 THEN ?4 ELSE NULL END)
        ON CONFLICT(id) DO UPDATE SET
-         name = excluded.name,
+         name = CASE WHEN ?6 THEN excluded.name ELSE devices.name END,
          heartbeat = excluded.heartbeat,
          last_timestamp = excluded.last_timestamp,
          last_healthy_timestamp = CASE WHEN excluded.heartbeat = 1
@@ -140,11 +140,11 @@ async function handleHeartbeat(request, env, ctx, url) {
          alert_retry_at = CASE WHEN excluded.heartbeat = 1 THEN NULL ELSE devices.alert_retry_at END,
          alert_attempts = CASE WHEN excluded.heartbeat = 1 THEN 0 ELSE devices.alert_attempts END
        WHERE devices.last_timestamp <= excluded.last_timestamp
-         AND (devices.heartbeat != excluded.heartbeat OR devices.name != excluded.name
+         AND (devices.heartbeat != excluded.heartbeat OR (?6 AND devices.name != excluded.name)
            OR devices.last_timestamp <= ?5)
        RETURNING *`,
     )
-    .bind(id, name.trim(), heartbeat, nowIso, writeBefore)
+    .bind(id, name.trim(), heartbeat, nowIso, writeBefore, Number(body.name !== undefined))
     .all();
 
   const persisted = result.results.length > 0;
