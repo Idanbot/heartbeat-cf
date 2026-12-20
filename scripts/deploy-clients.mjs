@@ -8,9 +8,16 @@ import { loadSettings, resolveTarget, probeSettings, powershellCommand } from '.
 const settings = loadSettings();
 const device = resolveTarget(settings, process.argv[2]);
 const { sshOptions } = device;
+const scoped = settings.DEVICE_AUTH?.tokens?.[device.id];
+if (settings.DEVICE_AUTH && !scoped) throw new Error('Device token missing or revoked');
+const useScoped = device.client !== 'existing-linux' || process.argv[3] === '--use-device-token';
+if (!useScoped && settings.DEVICE_AUTH && !settings.DEVICE_AUTH.legacyIds.includes(device.id)) {
+  throw new Error('Provide --use-device-token for an enforced device');
+}
+if (process.argv[3] && (process.argv[3] !== '--use-device-token' || !scoped)) throw new Error('Invalid token option');
 const config = {
   CF_WORKER_URL: settings.CF_WORKER_URL,
-  HEARTBEAT_TOKEN: settings.HEARTBEAT_TOKEN,
+  HEARTBEAT_TOKEN: useScoped ? scoped ?? settings.HEARTBEAT_TOKEN : settings.HEARTBEAT_TOKEN,
   ...probeSettings(device),
 };
 if (!config.CF_WORKER_URL?.startsWith('https://') || !config.HEARTBEAT_TOKEN) {
@@ -50,6 +57,11 @@ try {
       const probe = probeSettings(device);
       writeFileSync(probePath, JSON.stringify(probe), { mode: 0o600 });
       for (const file of ['src/heartbeat.sh', 'scripts/update-existing-linux.sh', probePath]) copy(file, `${remoteDirectory}/`);
+      if (useScoped) {
+        const path = join(directory, 'device-token.json');
+        writeFileSync(path, JSON.stringify({ url: settings.CF_WORKER_URL, token: scoped }), { mode: 0o600 });
+        copy(path, `${remoteDirectory}/`);
+      }
       process.stdout.write(remote(`bash '${remoteDirectory}/update-existing-linux.sh' '${remoteDirectory}' "$HOME/scripts"`));
     } else {
       const envPath = join(directory, 'heartbeat.env');

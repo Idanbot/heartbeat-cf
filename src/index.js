@@ -1,3 +1,4 @@
+import { DEVICE_ID_PATTERN, writeScope } from "./credentials.js";
 import { nextRetry, sendTelegram } from "./telegram.js";
 import { history, uptime, sendRecoveries } from "./outages.js";
 
@@ -6,7 +7,6 @@ const DEFAULT_WRITE_INTERVAL_SECONDS = 240;
 const ALERT_CLAIM_SECONDS = 120;
 const ALERT_BATCH_SIZE = 10;
 const MAX_BODY_BYTES = 4096;
-const DEVICE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const PUBLIC_CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, OPTIONS",
@@ -64,9 +64,9 @@ export default {
         if (!["GET", "POST"].includes(request.method)) {
           return methodNotAllowed("GET, POST");
         }
-        const denied = authorize(request, env.HEARTBEAT_TOKEN, "x-heartbeat-token");
-        if (denied) return denied;
-        return await handleHeartbeat(request, env, ctx, url);
+        const scope = writeScope(env, request.headers.get("x-heartbeat-token"));
+        if (!scope) return json({ error: "unauthorized" }, 401);
+        return await handleHeartbeat(request, env, ctx, url, scope);
       }
 
       return json({ error: "not_found" }, 404);
@@ -103,7 +103,7 @@ async function listPublicDevices(env) {
   }));
 }
 
-async function handleHeartbeat(request, env, ctx, url) {
+async function handleHeartbeat(request, env, ctx, url, scope) {
   const body =
     request.method === "POST"
       ? await readJson(request)
@@ -111,6 +111,7 @@ async function handleHeartbeat(request, env, ctx, url) {
   const id = typeof body.id === "string" ? body.id.trim() : "";
   if (!DEVICE_ID_PATTERN.test(id)) throw new InputError("invalid_id");
 
+  if (!scope.allows(id)) return json({ error: "unauthorized" }, 401);
   const name = body.name === undefined ? id : body.name;
   if (
     typeof name !== "string" ||

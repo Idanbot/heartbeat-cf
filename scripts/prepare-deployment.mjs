@@ -1,18 +1,37 @@
-import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { readPiConfig } from './read-pi-config.mjs';
+import { renameSync, writeFileSync } from 'node:fs';
+import { fleet, loadSettings } from './fleet.mjs';
+import { parseDeviceAuth } from '../src/credentials.js';
 
-const path = '.env.deploy.json';
-const previous = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
-const config = { ...previous, ...readPiConfig(), STATUS_TOKEN: previous.STATUS_TOKEN || randomBytes(32).toString('hex') };
-writeFileSync(path, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-chmodSync(path, 0o600);
-// Reapply the same token on retries: a failed upload must not become a skipped upload.
-{
-  const result = spawnSync('npx', ['wrangler', 'secret', 'put', 'STATUS_TOKEN'], { input: config.STATUS_TOKEN + '\n', encoding: 'utf8', timeout: 120000 });
-  process.stdout.write(result.stdout || '');
-  process.stderr.write(result.stderr || '');
-  if (result.status !== 0) process.exit(result.status || 1);
+const settings = loadSettings();
+if (!settings.CF_WORKER_URL?.startsWith('https://') || settings.CF_WORKER_URL.includes('.example.') ||
+    settings.HEARTBEAT_TOKEN?.startsWith('replace-') || !settings.STATUS_TOKEN || settings.STATUS_TOKEN.startsWith('replace-')) {
+  throw new Error('Set the Worker URL and private status token before preparing the fleet.');
 }
-console.log('Deployment configuration saved privately; no credentials printed.');
+const newToken = () => randomBytes(32).toString('hex');
+const ids = Object.values(fleet).map(device => device.id);
+const [operation, target, extra] = process.argv.slice(2);
+if (!settings.DEVICE_AUTH) {
+  if (operation) throw new Error('Prepare the initial credentials before changing a device.');
+  settings.DEVICE_AUTH = {
+    tokens: Object.fromEntries(ids.map(id => [id, newToken()])),
+    legacyIds: settings.HEARTBEAT_TOKEN ? ids : [],
+  };
+}
+const policy = settings.DEVICE_AUTH;
+if (operation) {
+  if (!['--rotate', '--enforce', '--revoke'].includes(operation) || !Object.hasOwn(fleet, target) || extra) {
+    throw new Error('Usage: node scripts/prepare-deployment.mjs [--rotate|--enforce|--revoke <target>]');
+  }
+  const id = fleet[target].id;
+  if (operation === '--rotate') policy.tokens[id] = newToken();
+  if (operation === '--enforce' && !Object.hasOwn(policy.tokens, id)) throw new Error('Generate a token first');
+  if (operation !== '--rotate') policy.legacyIds = policy.legacyIds.filter(value => value !== id);
+  if (operation === '--revoke') delete policy.tokens[id];
+}
+parseDeviceAuth({ ...settings, DEVICE_AUTH: JSON.stringify(policy) });
+const path = '.env.deploy.json';
+const staging = path + '.' + randomBytes(8).toString('hex');
+writeFileSync(staging, JSON.stringify(settings, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+renameSync(staging, path);
+console.log('Private credentials prepared locally. Deploy the Worker to activate changes.');

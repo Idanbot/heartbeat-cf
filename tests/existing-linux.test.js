@@ -80,3 +80,19 @@ test('missing or malformed credentials fail before testing a replacement', (t) =
     assert.equal(readFileSync(join(f.directory, 'heartbeat.sh'), 'utf8'), f.oldScript);
   }
 });
+
+test('explicit token rotation validates the existing destination and updates only after delivery', (t) => {
+  const token = 'a'.repeat(64);
+  const f = fixture(t, '[[ "$HEARTBEAT_TOKEN" == "' + token + '" ]]\n');
+  const path = join(f.bundle, 'device-token.json');
+  writeFileSync(path, JSON.stringify({ url: 'https://wrong.invalid', token }));
+  assert.notEqual(f.run().status, 0);
+  assert.equal(readFileSync(join(f.directory, 'heartbeat.env'), 'utf8'), f.oldEnv);
+  writeFileSync(path, JSON.stringify({ url: 'https://example.com', token }));
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const env = readFileSync(join(f.directory, 'heartbeat.env'), 'utf8');
+  assert(env.includes('HEARTBEAT_TOKEN=' + token));
+  assert(!env.includes('fixture-only'));
+  assert(!result.stdout.includes(token));
+});

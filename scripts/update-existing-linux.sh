@@ -11,7 +11,7 @@ backup=$(mktemp -d "$directory/heartbeat-backup.XXXXXXXX")
 install -m 0700 "$directory/heartbeat.sh" "$backup/heartbeat.sh"
 install -m 0600 "$directory/heartbeat.env" "$backup/heartbeat.env"
 python3 - "$directory/heartbeat.env" "$bundle/probe.json" "$bundle/heartbeat.env.updated" "$bundle/heartbeat.sh" <<'PY'
-import json, os, pathlib, shlex, sys
+import json, os, pathlib, re, shlex, sys
 original, probe, destination, script = map(pathlib.Path, sys.argv[1:])
 settings = json.loads(probe.read_text())
 allowed = {"HEARTBEAT_DEVICE_ID", "HEARTBEAT_DEVICE_NAME", "HEALTHCHECK_MODE", "HEARTBEAT_SERVICES"}
@@ -36,6 +36,14 @@ for line in original.read_text().splitlines():
         env[key] = values[0]
 if not {"CF_WORKER_URL", "HEARTBEAT_TOKEN"} <= env.keys():
     raise SystemExit("Missing existing credentials")
+rotation = probe.with_name("device-token.json")
+if rotation.exists():
+    credential = json.loads(rotation.read_text())
+    if credential.get("url") != env["CF_WORKER_URL"] or not re.fullmatch("[0-9a-f]{64}", credential.get("token", "")):
+        raise SystemExit("Invalid device token or mismatched Worker URL")
+    env["HEARTBEAT_TOKEN"] = credential["token"]
+    lines = [line for line in lines if line.partition("=")[0].strip() != "HEARTBEAT_TOKEN"]
+    lines.append("HEARTBEAT_TOKEN=" + credential["token"])
 lines += [key + "=" + json.dumps(value) for key, value in settings.items()]
 destination.write_text("\n".join(lines) + "\n")
 destination.chmod(0o600)

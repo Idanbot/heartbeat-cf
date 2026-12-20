@@ -6,8 +6,8 @@ Cloudflare Worker with D1 storage and Telegram outage alerts. Clients report eve
 
 | Endpoint | Authentication | Result |
 | --- | --- | --- |
-| `POST /heartbeat` | `x-heartbeat-token: HEARTBEAT_TOKEN` | Accept a JSON heartbeat |
-| `GET /heartbeat?id=pi4&heartbeat=1` | `x-heartbeat-token: HEARTBEAT_TOKEN` | Accept a heartbeat from a simple client |
+| `POST /heartbeat` | `x-heartbeat-token: device token` | Accept a JSON heartbeat |
+| `GET /heartbeat?id=pi4&heartbeat=1` | `x-heartbeat-token: device token` | Accept a heartbeat from a simple client |
 | `GET /public/status` or `/` | None, only when explicitly enabled | Minimal public status feed for allowlisted devices |
 | `GET /status` | `x-status-token: STATUS_TOKEN` | Detailed device status array |
 | `GET /health` | `x-status-token: STATUS_TOKEN` | Check the D1 binding and migrated schema |
@@ -74,12 +74,15 @@ For an existing deployment, **apply migrations through `0003_outages.sql` before
 
 ```sh
 npx wrangler d1 migrations apply device-heartbeat-monitor --remote
-npx wrangler secret put STATUS_TOKEN
 ```
 
-Keep existing `HEARTBEAT_TOKEN`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` secrets. Set them with `npx wrangler secret put <NAME>` for a new installation. Then deploy and verify using the same read token you configured above:
+Keep existing `STATUS_TOKEN`, `HEARTBEAT_TOKEN`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` secrets. For a new installation set the read and Telegram credentials with `npx wrangler secret put <NAME>`. Only legacy clients need the shared write secret.
+
+Create a private mode-0600 `.env.deploy.json` from the example with your Worker URL and read token. For an existing fleet supply the current shared write token. For a new fleet omit that field. The preparation command writes unique random credentials into the private file without contacting any devices or uploading secrets. Back it up privately. The deploy command includes the `DEVICE_AUTH` secret and Git revision in the same Worker upload. Use `npm run deploy` for releases so both are present.
 
 ```sh
+node scripts/prepare-deployment.mjs
+npm run deploy -- --dry-run
 npm run deploy
 export CF_WORKER_URL="https://your-worker.workers.dev"
 read -rs STATUS_TOKEN
@@ -147,14 +150,25 @@ From this repository on the administration machine:
 # Optional key enrollment if Windows SSH does not accept your key; enter password locally.
 node scripts/enroll-windows-key.mjs pc1
 npx wrangler login
-node scripts/prepare-deployment.mjs
+# Once the Worker has been deployed, run only the desired client command.
 node scripts/deploy-clients.mjs pi4
 node scripts/deploy-clients.mjs micro
 node scripts/deploy-clients.mjs pc1
 node scripts/deploy-clients.mjs t420
 ```
 
-Preparation reads the existing Pi's Worker URL/write credential over SSH, preserves or creates a separate read token, and uploads that read token. It stores secrets only in ignored, mode-0600 `.env.deploy.json`; do not commit or share it. Add `SSH_TARGETS` entries for each client and optional `SSH_IDENTITIES` paths to that private file with your SSH hosts or aliases (see `.env.deploy.example.json`). Actual server addresses must stay in the ignored file or your SSH config, not source control. Deployment copies only the URL/write credential to new clients; the ThinkPad update preserves its own existing credentials. Review the non-secret device inventory in `scripts/fleet.mjs` before using it elsewhere.
+Review the non-secret inventory in `scripts/fleet.mjs`. Set `SSH_TARGETS` for each client and optional `SSH_IDENTITIES` paths in the private file. Keep server addresses there or in SSH config. Verify host keys before deployment. The Pi cron migration requires Python 3. The ThinkPad updater also requires `flock`. Only the selected client's write credential and settings go to that device.
+
+### Per-device credentials
+
+The first preparation generates a separate 32-byte random token for each inventory ID. If a shared credential is configured, the initial `legacyIds` list admits those four devices during migration. Both GET and POST check the token against the submitted ID before accessing D1. The production configuration rejects writes if the policy is missing or invalid. Re-running preparation preserves the policy, including revocations.
+
+1. Deploy the Worker first. Leave `legacyIds` in place while old installations use the shared token.
+2. For an approved client update, run `node scripts/deploy-clients.mjs <target>`. The existing ThinkPad keeps its credential by default. Use `node scripts/deploy-clients.mjs t420 --use-device-token` to migrate it explicitly.
+3. After the client's first successful delivery, run `node scripts/prepare-deployment.mjs --enforce <target>` followed by `npm run deploy` to stop accepting the shared token for that ID.
+4. To revoke both types of access, use `--revoke <target>` and deploy. To generate a replacement key, use `--rotate <target>`, deploy the Worker and update that client. Rotation invalidates its old individual key as soon as the Worker deploys.
+
+The shared credential can still report for every ID in `legacyIds`. Remove it from Cloudflare after that list is empty. New inventory entries need an explicit `--rotate` to provision credentials. Adding them does not publish them automatically.
 
 Pi `pi4`, Windows `pc1`, and ThinkPad `t420` check `cloudflared` in `services` mode. OCI `oci-micro` uses `tailscale` mode and checks both `tailscaled` and `wg-quick@wg0`. IDs are preserved. Pi/Micro use the hardened timer above. The ThinkPad retains its existing five-minute `heartbeat.timer`, which runs `~/scripts/heartbeat.sh` as the normal user with `~/scripts/heartbeat.env`; no sudo or additional timer is needed. Its updater first verifies delivery with the existing credential, saves private backups under `~/scripts/heartbeat-backup.*`, and atomically replaces each file with owner-only environment permissions. The deployment helper backs up Pi's crontab and removes only active entries referencing the exact legacy heartbeat script, after first successful delivery. Windows preserves its old task disabled. Remote credential staging directories are private and cleaned up.
 

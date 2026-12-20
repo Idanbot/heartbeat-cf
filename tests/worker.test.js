@@ -612,3 +612,46 @@ test("failed recoveries respect Telegram retry_after and expired leases", async 
   assert.equal(h.telegram.mock.callCount(), 3);
   assert(h.database.sqlite.prepare("SELECT recovery_sent_at FROM outages").get().recovery_sent_at);
 });
+
+test("device tokens only permit their own ID and shared access is explicitly scoped", async (t) => {
+  const h = harness(t);
+  const pi = "a".repeat(64);
+  const pc = "b".repeat(64);
+  h.env.DEVICE_AUTH_REQUIRED = "true";
+  h.env.DEVICE_AUTH = JSON.stringify({ tokens: { pi4: pi, pc1: pc }, legacyIds: ["pc1"] });
+  const send = (token, id, method = "GET") => h.request(
+    method === "GET" ? "/heartbeat?id=" + id + "&heartbeat=1" : "/heartbeat", {
+      method, headers: { "x-heartbeat-token": token },
+      ...(method === "POST" ? { body: JSON.stringify({ id, heartbeat: 1 }) } : {}),
+    });
+  for (const method of ["GET", "POST"]) {
+    for (const [token, id] of [[pi,"pc1"], [pc,"pi4"], [h.env.HEARTBEAT_TOKEN,"pi4"], [pi,"unknown"]]) {
+      assert.equal((await send(token, id, method)).status, 401);
+    }
+  }
+  assert.equal(h.database.queries.length, 0);
+  assert.equal((await send(pi, "pi4", "POST")).status, 200);
+  assert.equal((await send(pc, "pc1")).status, 200);
+  assert.equal((await send(h.env.HEARTBEAT_TOKEN, "pc1")).status, 200);
+  h.env.DEVICE_AUTH = JSON.stringify({ tokens: { pi4: pi }, legacyIds: [] });
+  assert.equal((await send(pc, "pc1")).status, 401);
+  assert.equal((await send(h.env.HEARTBEAT_TOKEN, "pc1")).status, 401);
+  delete h.env.HEARTBEAT_TOKEN;
+  assert.equal((await send(pi, "pi4")).status, 200);
+});
+
+test("missing required, malformed, or ambiguous device credentials fail closed", async (t) => {
+  const h = harness(t);
+  h.env.DEVICE_AUTH_REQUIRED = "true";
+  const duplicated = "a".repeat(64);
+  for (const config of [undefined, "{}", "bad JSON",
+    JSON.stringify({ tokens: { a: duplicated, b: duplicated }, legacyIds: [] }),
+    JSON.stringify({ tokens: { a: "short" }, legacyIds: ["a"] })]) {
+    h.env.DEVICE_AUTH = config;
+    const result = await h.request("/heartbeat?id=a&heartbeat=1", {
+      headers: { "x-heartbeat-token": h.env.HEARTBEAT_TOKEN },
+    });
+    assert.equal(result.status, 503);
+  }
+  assert.equal(h.database.queries.length, 0);
+});

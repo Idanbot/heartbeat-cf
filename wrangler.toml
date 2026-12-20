@@ -8,6 +8,7 @@ database_name = "device-heartbeat-monitor"
 database_id = "cf6e5215-eaae-4770-81e5-739ab04f299b"
 
 [vars]
+DEVICE_AUTH_REQUIRED = "true"
 HEARTBEAT_TIMEOUT_SECONDS = "1800"
 HEARTBEAT_WRITE_INTERVAL_SECONDS = "240"
 PUBLIC_STATUS_ENABLED = "true"
