@@ -71,7 +71,8 @@ try {
       process.stdout.write(remote(`if ! command -v curl >/dev/null || ! command -v jq >/dev/null; then sudo -n apt-get -o Acquire::Retries=5 -o DPkg::Lock::Timeout=300 install -y curl jq >/dev/null || exit; fi; sudo -n bash '${remoteDirectory}/install-linux.sh' '${remoteDirectory}'`));
       if (target === 'pi4') {
         // Back up and remove only the exact legacy active heartbeat cron entry.
-        process.stdout.write(remote(`python3 -c 'import pathlib,subprocess,datetime; home=pathlib.Path.home(); p=home/"Scripts"/("heartbeat.crontab.before-"+datetime.datetime.now().strftime("%Y%m%d%H%M%S")); r=subprocess.run(["crontab","-l"],text=True,capture_output=True); p.write_text(r.stdout); p.chmod(0o600); legacy=str(home/"Scripts"/"heartbeat.sh"); lines=[line for line in r.stdout.splitlines() if line.lstrip().startswith("#") or legacy not in line]; subprocess.run(["crontab","-"],input="\\n".join(lines)+"\\n",text=True,check=True); print("Legacy heartbeat cron backed up and disabled")'`));
+        copy('scripts/disable-legacy-cron.py', `${remoteDirectory}/`);
+        process.stdout.write(remote(`python3 '${remoteDirectory}/disable-legacy-cron.py'`));
       }
     }
   }
