@@ -551,3 +551,64 @@ test("uptime counts only monitored time and clips incidents spanning a reporting
   assert.equal(result.downtime_seconds, 43200);
   assert.equal(result.uptime_percent, 50);
 });
+
+test("recovery after an alerted outage sends once under concurrent scans", async (t) => {
+  const h = harness(t);
+  await h.beat();
+  h.tick(31 * MINUTE);
+  await h.scan();
+  h.tick(2 * MINUTE);
+  await h.beat();
+  await Promise.all([h.scan(), h.scan()]);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 2);
+  const message = JSON.parse(h.telegram.mock.calls[1].arguments[1].body).text;
+  assert.match(message, /Device recovered\nID: pi4/);
+  assert.match(message, /Observed downtime: 2 min/);
+  const incidents = (await (await h.status("/outages?id=pi4")).json()).outages;
+  assert(incidents[0].recovery_sent_at);
+  assert(incidents[0].down_alert_sent_at);
+});
+
+test("no unpaired recovery and no recovery while unhealthy again", async (t) => {
+  const h = harness(t);
+  await h.beat(0);
+  h.tick(MINUTE);
+  await h.beat();
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 0);
+  h.tick(31 * MINUTE);
+  await h.scan();
+  h.tick(MINUTE);
+  await h.beat();
+  h.tick(MINUTE);
+  await h.beat(0);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 1);
+});
+
+test("failed recoveries respect Telegram retry_after and expired leases", async (t) => {
+  const h = harness(t);
+  await h.beat(0);
+  h.tick(31 * MINUTE);
+  await h.scan();
+  h.tick(MINUTE);
+  await h.beat();
+  h.telegram.mock.mockImplementation(async () =>
+    Response.json({ ok: false, parameters: { retry_after: 600 } }, { status: 429 }));
+  await h.scan();
+  h.tick(10 * MINUTE - 1);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 2);
+  h.database.sqlite.prepare("UPDATE outages SET claim_token='interrupted', claim_until=?")
+    .run(new Date(Date.now() + MINUTE).toISOString());
+  h.tick(1);
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 2);
+  h.tick(MINUTE);
+  h.telegram.mock.mockImplementation(async () => Response.json({ ok: true }));
+  await h.scan();
+  await h.scan();
+  assert.equal(h.telegram.mock.callCount(), 3);
+  assert(h.database.sqlite.prepare("SELECT recovery_sent_at FROM outages").get().recovery_sent_at);
+});

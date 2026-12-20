@@ -1,4 +1,5 @@
-import { history, uptime } from "./outages.js";
+import { nextRetry, sendTelegram } from "./telegram.js";
+import { history, uptime, sendRecoveries } from "./outages.js";
 
 const DEFAULT_TIMEOUT_SECONDS = 1800;
 const DEFAULT_WRITE_INTERVAL_SECONDS = 240;
@@ -220,6 +221,7 @@ async function checkForDownDevices(env) {
   for (const { id } of result.results) {
     await sendDownAlertOnce(env, id);
   }
+  await sendRecoveries(env, (time) => timeoutCutoff(env, time), ALERT_CLAIM_SECONDS);
   console.log({
     event: "down_check",
     candidates: result.results.length,
@@ -277,10 +279,7 @@ async function sendDownAlertOnce(env, id) {
     return;
   }
 
-  const backoffSeconds = Math.min(3600, 60 * 2 ** Math.min(device.alert_attempts - 1, 6));
-  const retryAt = new Date(
-    Date.now() + Math.max(backoffSeconds, delivery.retryAfterSeconds || 0) * 1000,
-  ).toISOString();
+  const retryAt = nextRetry(device.alert_attempts, delivery);
   await db
     .prepare(
       `UPDATE devices SET alert_claim_token = NULL, alert_claim_until = NULL, alert_retry_at = ?
@@ -289,40 +288,6 @@ async function sendDownAlertOnce(env, id) {
     .bind(retryAt, id, claimToken)
     .run();
   console.error({ event: "alert_failed", id, error: delivery.error, retry_at: retryAt });
-}
-
-async function sendTelegram(env, text) {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
-    return { ok: false, error: "telegram_not_configured" };
-  }
-  try {
-    const response = await fetch(
-      `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          chat_id: env.TELEGRAM_CHAT_ID,
-          text,
-          disable_web_page_preview: true,
-        }),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    const body = await response.json().catch(() => null);
-    if (response.ok && body?.ok === true) return { ok: true };
-    const retryAfter = body?.parameters?.retry_after;
-    return {
-      ok: false,
-      error: `telegram_error_${response.status}`,
-      retryAfterSeconds:
-        Number.isSafeInteger(retryAfter) && retryAfter > 0
-          ? Math.min(retryAfter, 86400)
-          : 0,
-    };
-  } catch {
-    return { ok: false, error: "telegram_network_error" };
-  }
 }
 
 async function readJson(request) {
