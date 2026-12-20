@@ -1,3 +1,5 @@
+import { history, uptime } from "./outages.js";
+
 const DEFAULT_TIMEOUT_SECONDS = 1800;
 const DEFAULT_WRITE_INTERVAL_SECONDS = 240;
 const ALERT_CLAIM_SECONDS = 120;
@@ -27,7 +29,7 @@ export default {
         }
         return json(await listPublicDevices(env), 200, PUBLIC_CORS_HEADERS);
       }
-      if (["/", "/status", "/health"].includes(url.pathname)) {
+      if (["/", "/status", "/health", "/outages", "/uptime"].includes(url.pathname)) {
         if (request.method !== "GET") return methodNotAllowed("GET");
         const denied = authorize(request, env.STATUS_TOKEN, "x-status-token");
         if (denied) return denied;
@@ -35,11 +37,24 @@ export default {
         if (url.pathname === "/health") {
           await getDatabase(env)
             .prepare(
-              `SELECT alert_claim_token, alert_claim_until, alert_retry_at, alert_attempts
+              `SELECT alert_claim_token, alert_claim_until, alert_retry_at, alert_attempts,
+                      monitored_since, (SELECT recovery_sent_at FROM outages LIMIT 1)
                  FROM devices LIMIT 1`,
             )
             .first();
           return json({ ok: true, database: "ok" });
+        }
+        if (url.pathname === "/outages" || url.pathname === "/uptime") {
+          const id = url.searchParams.get("id") || "";
+          if (!DEVICE_ID_PATTERN.test(id)) throw new InputError("invalid_id");
+          if (url.pathname === "/uptime") {
+            const days = positiveParam(url, "days", 30, 90);
+            const result = await uptime(getDatabase(env), id, days);
+            return result ? json(result) : json({ error: "unknown_device" }, 404);
+          }
+          const limit = positiveParam(url, "limit", 25, 100);
+          const before = positiveParam(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+          return json(await history(getDatabase(env), id, limit, before));
         }
         return await listDevices(env, url);
       }
@@ -122,8 +137,8 @@ async function handleHeartbeat(request, env, ctx, url) {
   const result = await db
     .prepare(
       `INSERT INTO devices (
-         id, name, heartbeat, last_timestamp, last_healthy_timestamp, unavailable_since_timestamp
-       ) VALUES (?1, ?2, ?3, ?4,
+         id, name, heartbeat, last_timestamp, monitored_since, last_healthy_timestamp, unavailable_since_timestamp
+       ) VALUES (?1, ?2, ?3, ?4, ?4,
          CASE WHEN ?3 = 1 THEN ?4 ELSE NULL END,
          CASE WHEN ?3 = 0 THEN ?4 ELSE NULL END)
        ON CONFLICT(id) DO UPDATE SET
@@ -141,6 +156,7 @@ async function handleHeartbeat(request, env, ctx, url) {
          alert_attempts = CASE WHEN excluded.heartbeat = 1 THEN 0 ELSE devices.alert_attempts END
        WHERE devices.last_timestamp <= excluded.last_timestamp
          AND (devices.heartbeat != excluded.heartbeat OR (?6 AND devices.name != excluded.name)
+           OR (excluded.heartbeat = 1 AND devices.unavailable_since_timestamp IS NOT NULL)
            OR devices.last_timestamp <= ?5)
        RETURNING *`,
     )
@@ -159,14 +175,19 @@ async function handleHeartbeat(request, env, ctx, url) {
   return json({ ok: true, persisted, device: publicDeviceRecord(env, record, now) });
 }
 
+function positiveParam(url, key, fallback, max) {
+  const text = url.searchParams.get(key);
+  if (text === null) return fallback;
+  if (!/^\d+$/.test(text) || Number(text) < 1 || Number(text) > max) {
+    throw new InputError(`invalid_${key}`);
+  }
+  return Number(text);
+}
+
 async function listDevices(env, url) {
   const after = url.searchParams.get("after") || "";
-  const limitText = url.searchParams.get("limit") || "100";
   if (after && !DEVICE_ID_PATTERN.test(after)) throw new InputError("invalid_cursor");
-  if (!/^\d{1,3}$/.test(limitText) || Number(limitText) < 1 || Number(limitText) > 100) {
-    throw new InputError("invalid_limit");
-  }
-  const limit = Number(limitText);
+  const limit = positiveParam(url, "limit", 100, 100);
   const result = await getDatabase(env)
     .prepare("SELECT * FROM devices WHERE id > ? ORDER BY id LIMIT ?")
     .bind(after, limit + 1)
@@ -214,6 +235,7 @@ async function sendDownAlertOnce(env, id) {
   const result = await db
     .prepare(
       `UPDATE devices SET alert_claim_token = ?1, alert_claim_until = ?2,
+         unavailable_since_timestamp = COALESCE(unavailable_since_timestamp, ?5),
          alert_attempts = alert_attempts + 1
        WHERE id = ?3 AND alert_sent_at IS NULL
          AND ${REFERENCE_TIMESTAMP} < ?4

@@ -487,3 +487,67 @@ test("deployment smoke checks authentication and migrated D1 without changing de
     /D1 schema\/binding health check failed/,
   );
 });
+
+test("history migration preserves a silent device's open alert without redelivery", () => {
+  const db = createDatabase({ initialOnly: true });
+  try {
+    const migrate = (file) => db.sqlite.exec(readFileSync(new URL("../migrations/" + file, import.meta.url), "utf8"));
+    migrate("0002_alert_delivery.sql");
+    const time = new Date(START).toISOString();
+    db.sqlite.prepare("INSERT INTO devices (id,name,heartbeat,last_timestamp,last_healthy_timestamp,alert_sent_at) VALUES ('pc1','PC',1,?,?,?)").run(time,time,time);
+    migrate("0003_outages.sql");
+    const row = db.sqlite.prepare("SELECT * FROM outages").get();
+    assert.equal(row.down_alert_sent_at, time);
+    assert.equal(row.recovered_at, null);
+    db.sqlite.prepare("UPDATE devices SET last_timestamp=?, alert_sent_at=NULL, heartbeat=1").run(new Date(START + MINUTE).toISOString());
+    assert.equal(db.sqlite.prepare("SELECT recovered_at FROM outages").get().recovered_at, new Date(START + MINUTE).toISOString());
+  } finally { db.sqlite.close(); }
+});
+
+test("private outage history includes short failures, silence, durations and pagination", async (t) => {
+  const h = harness(t);
+  for (const route of ["/outages?id=pi4", "/uptime?id=pi4"]) {
+    assert.equal((await h.request(route)).status, 401);
+  }
+  for (const route of ["/outages", "/outages?id=a&before=-1", "/outages?id=a&limit=101", "/uptime?id=a&days=91"]) {
+    assert.equal((await h.status(route)).status, 400);
+  }
+  assert.equal(h.database.queries.length, 0);
+  assert.equal((await h.status("/uptime?id=unknown")).status, 404);
+  await h.beat(0);
+  h.tick(5 * MINUTE);
+  await h.beat(0);
+  h.tick(MINUTE);
+  await h.beat();
+  h.tick(31 * MINUTE);
+  await h.scan();
+  h.tick(MINUTE);
+  const page = await (await h.status("/outages?id=pi4&limit=1")).json();
+  assert.equal(page.outages[0].duration_seconds, 60);
+  assert.equal(page.outages[0].recovered_at, null);
+  assert(page.outages[0].down_alert_sent_at);
+  assert(!("claim_token" in page.outages[0]));
+  const next = await (await h.status("/outages?id=pi4&before=" + page.next_before)).json();
+  assert.equal(next.outages[0].duration_seconds, 360);
+  assert.equal(next.outages[0].down_alert_sent_at, null);
+  assert.equal(next.next_before, null);
+});
+
+test("uptime counts only monitored time and clips incidents spanning a reporting window", async (t) => {
+  const h = harness(t);
+  const get = async () => (await h.status("/uptime?id=pi4&days=1")).json();
+  await h.beat();
+  assert.equal((await get()).uptime_percent, null);
+  h.tick(10 * MINUTE);
+  await h.beat(0);
+  h.tick(10 * MINUTE);
+  assert.equal((await get()).uptime_percent, 50);
+  h.tick(1440 * MINUTE);
+  await h.beat();
+  h.tick(720 * MINUTE);
+  const result = await get();
+  assert.equal(result.incidents, 1);
+  assert.equal(result.monitored_seconds, 86400);
+  assert.equal(result.downtime_seconds, 43200);
+  assert.equal(result.uptime_percent, 50);
+});

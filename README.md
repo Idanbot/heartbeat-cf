@@ -11,6 +11,8 @@ Cloudflare Worker with D1 storage and Telegram outage alerts. Clients report eve
 | `GET /public/status` or `/` | None, only when explicitly enabled | Minimal public status feed for allowlisted devices |
 | `GET /status` | `x-status-token: STATUS_TOKEN` | Detailed device status array |
 | `GET /health` | `x-status-token: STATUS_TOKEN` | Check the D1 binding and migrated schema |
+| `GET /outages?id=pi4&limit=25` | `x-status-token: STATUS_TOKEN` | Newest incidents, with duration and delivery timestamps |
+| `GET /uptime?id=pi4&days=30` | `x-status-token: STATUS_TOKEN` | Observed uptime, downtime and incident count |
 
 URL tokens are no longer accepted. Keep the read and write tokens different. Missing server-side secrets fail closed with `503`; invalid credentials return `401` before querying D1.
 
@@ -39,6 +41,10 @@ Device IDs must start with a letter or digit, contain only letters, digits, `_`,
 
 Status reads default to 100 devices and accept `?limit=1..100&after=<last-id>`. An `x-next-cursor` response header identifies the next page when one exists. Delivery claims and retry internals are not exposed.
 
+### Interpreting history
+
+An explicit unhealthy report starts an incident immediately. For a silent device, the first overdue check starts it. A healthy report ends it. The database records these transitions atomically, including short failures that never triggered an alert. Send `before=<next_before>` for the next history page (1–100 rows). Uptime covers the requested 1–90 days or the time since registration or migration, whichever is shorter. Durations include open incidents and are clipped to that window. Zero coverage returns a null percentage. This measures observed outages. A failure and recovery entirely between checks can be missed. The history stays private and has no automatic deletion.
+
 ## Timing and Delivery
 
 `HEARTBEAT_TIMEOUT_SECONDS` defaults to `1800`. Repeated unhealthy reports preserve the last healthy timestamp and the first unavailable timestamp. A device first registered as unhealthy also gets a full 30-minute grace period. A healthy heartbeat resets the outage and its alert/retry state.
@@ -62,7 +68,7 @@ npm ci
 npm test
 ```
 
-For an existing deployment, **apply migration `0002_alert_delivery.sql` before deploying this Worker**. It preserves existing device/alert records and adds delivery claims, retries, and the pending-alert index. The D1 database is already configured in `wrangler.toml`; a new installation must create a database with `npx wrangler d1 create device-heartbeat-monitor` and update its ID first.
+For an existing deployment, **apply migrations through `0003_outages.sql` before deploying this Worker**. They preserve existing records, add retries, and carry forward open incidents. For an already alerted silent device the existing alert timestamp is the earliest known detection time. The D1 database is already configured in `wrangler.toml`; a new installation must create a database with `npx wrangler d1 create device-heartbeat-monitor` and update its ID first.
 
 ```sh
 npx wrangler d1 migrations apply device-heartbeat-monitor --remote
