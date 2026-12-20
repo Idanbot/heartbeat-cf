@@ -21,7 +21,7 @@ jobs:
       - run: for file in src/*.sh scripts/*.sh; do bash -n "$file"; done
       - run: systemd-analyze verify systemd/device-heartbeat.service systemd/device-heartbeat.timer
       - run: npm test
-      - run: npx wrangler deploy --dry-run
+      - run: npm run deploy -- --dry-run
 
   windows-client:
     runs-on: windows-latest

@@ -1,4 +1,4 @@
-import { DEVICE_ID_PATTERN, writeScope } from "./credentials.js";
+import { DEVICE_ID_PATTERN, parseDeviceAuth, writeScope } from "./credentials.js";
 import { nextRetry, sendTelegram } from "./telegram.js";
 import { history, uptime, sendRecoveries } from "./outages.js";
 
@@ -30,11 +30,24 @@ export default {
         }
         return json(await listPublicDevices(env), 200, PUBLIC_CORS_HEADERS);
       }
-      if (["/", "/status", "/health", "/outages", "/uptime"].includes(url.pathname)) {
+      if (["/", "/status", "/health", "/outages", "/uptime", "/version"].includes(url.pathname)) {
         if (request.method !== "GET") return methodNotAllowed("GET");
         const denied = authorize(request, env.STATUS_TOKEN, "x-status-token");
         if (denied) return denied;
 
+        if (url.pathname === "/version") {
+          const policy = parseDeviceAuth(env);
+          return json({
+            git_sha: env.GIT_SHA || null,
+            version_id: env.CF_VERSION_METADATA?.id || null,
+            tag: env.CF_VERSION_METADATA?.tag || null,
+            timeout_seconds: positiveSeconds(env.HEARTBEAT_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS),
+            write_interval_seconds: positiveSeconds(env.HEARTBEAT_WRITE_INTERVAL_SECONDS, DEFAULT_WRITE_INTERVAL_SECONDS),
+            public_ids: env.PUBLIC_STATUS_ENABLED === "true" ? publicIds(env) : [],
+            scoped_ids: policy ? Object.keys(policy.tokens).sort() : [],
+            legacy_ids: policy ? [...policy.legacyIds].sort() : null,
+          });
+        }
         if (url.pathname === "/health") {
           await getDatabase(env)
             .prepare(
@@ -84,11 +97,16 @@ export default {
   },
 };
 
-async function listPublicDevices(env) {
+function publicIds(env) {
   const ids = [...new Set((env.PUBLIC_DEVICE_IDS || "").split(",").map((id) => id.trim()).filter(Boolean))];
   if (ids.length > 100 || ids.some((id) => !DEVICE_ID_PATTERN.test(id))) {
     throw new Error("Invalid public device allowlist");
   }
+  return ids.sort();
+}
+
+async function listPublicDevices(env) {
+  const ids = publicIds(env);
   if (!ids.length) return [];
   const result = await getDatabase(env).prepare(
     `SELECT id, name, heartbeat, last_timestamp, last_healthy_timestamp, unavailable_since_timestamp

@@ -655,3 +655,21 @@ test("missing required, malformed, or ambiguous device credentials fail closed",
   }
   assert.equal(h.database.queries.length, 0);
 });
+
+test("release metadata requires read auth and never includes credentials", async (t) => {
+  const h = harness(t);
+  h.env.GIT_SHA = "a".repeat(40);
+  h.env.CF_VERSION_METADATA = { id: "cf-version", tag: "release" };
+  h.env.DEVICE_AUTH = JSON.stringify({ tokens: { pi4: "b".repeat(64) }, legacyIds: ["pc1"] });
+  h.env.PUBLIC_STATUS_ENABLED = "true";
+  h.env.PUBLIC_DEVICE_IDS = "pi4,pc1";
+  assert.equal((await h.request("/version")).status, 401);
+  assert.equal((await h.request("/version", { headers: { "x-heartbeat-token": h.env.HEARTBEAT_TOKEN } })).status, 401);
+  const version = await (await h.status("/version")).json();
+  assert.deepEqual(version, {
+    git_sha: h.env.GIT_SHA, version_id: "cf-version", tag: "release",
+    timeout_seconds: 1800, write_interval_seconds: 240,
+    public_ids: ["pc1", "pi4"], scoped_ids: ["pi4"], legacy_ids: ["pc1"],
+  });
+  assert.equal(h.database.queries.length, 0);
+});
