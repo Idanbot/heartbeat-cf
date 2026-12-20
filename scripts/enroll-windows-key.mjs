@@ -3,7 +3,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const host = process.argv[2] || 'pc1';
+import { loadSettings, resolveTarget } from './fleet.mjs';
+
+const { host, client } = resolveTarget(loadSettings(), process.argv[2]);
+if (client !== 'windows') throw new Error('Select a Windows client');
 const publicKeyFile = process.argv[3] || join(homedir(), '.ssh', 'id_ed25519.pub');
 if (host.startsWith('-') || !/^[a-zA-Z0-9@._-]+$/.test(host)) throw new Error('Invalid SSH host');
 const publicKey = readFileSync(publicKeyFile, 'utf8').trim();
